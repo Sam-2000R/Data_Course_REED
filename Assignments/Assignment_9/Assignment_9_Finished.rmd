@@ -1,0 +1,143 @@
+---
+title: "Assignment 9: Predictors of Graduate School Admission"
+author: "Sam Reed"
+output: html_document
+---
+
+```{r setup, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(modelr)
+library(easystats)
+```
+
+## Importing the data
+
+```{r message=FALSE, warning=FALSE}
+grad <- read_csv("../../Data/GradSchool_Admissions.csv")
+```
+
+## Cleaning: change rank to a factor
+
+Rank is the tier of the undergraduate institution (1 = top tier). Because it's a category, I convert it to a factor.
+
+```{r}
+glimpse(grad)
+summary(grad)
+
+grad <- grad %>%
+  mutate(rank = factor(rank))
+glimpse(grad)
+```
+
+## Exploring the data with figures
+
+```{r}
+grad %>%
+  ggplot(aes(x = factor(admit), y = gre)) +
+  geom_boxplot()
+```
+
+Higher GRE appears associated with higher admission.
+
+```{r}
+grad %>%
+  ggplot(aes(x = factor(admit), y = gpa)) +
+  geom_boxplot()
+```
+
+Higher GPA appears associated with higher admission.
+
+```{r}
+grad %>%
+  ggplot(aes(x = rank, fill = factor(admit))) +
+  geom_bar(position = "fill")
+```
+
+Students from higher-ranked schools are more likely to be admitted.
+
+## Models
+
+Because admission is binary, I use logistic regression (`family = binomial`). I tried 5 model versions.
+
+```{r}
+mod1 <- glm(data = grad,
+            formula = admit ~ gre,
+            family = binomial)
+mod2 <- glm(data = grad,
+            formula = admit ~ gre + gpa,
+            family = binomial)
+mod3 <- glm(data = grad,
+            formula = admit ~ gre + rank,
+            family = binomial)
+mod4 <- glm(data = grad,
+            formula = admit ~ gre * gpa + rank,
+            family = binomial)
+mod5 <- glm(data = grad,
+            formula = admit ~ gre + gpa + rank,
+            family = binomial)
+```
+
+## Comparing models
+
+```{r message=FALSE, warning=FALSE}
+comps <- compare_performance(mod1, mod2, mod3, mod4, mod5, rank = TRUE)
+comps
+comps %>% plot()
+model_parameters(mod5)
+```
+
+mod5 and mod3 have good BIC, AIC, and Tjur's R2. I'll test these two. I'm not using mod4 because the BIC value was low and the GRE * GPA interaction had a large p-value.
+
+## Testing models on held-out data
+
+```{r}
+set.seed(123)
+training_rows <- sample(1:nrow(grad), size = round(0.8 * nrow(grad)))
+train_data <- grad[training_rows, ]
+test_data  <- grad[-training_rows, ]
+```
+
+Refitting the top models on the training data:
+
+```{r}
+mod3_train <- glm(data = train_data,
+                  formula = admit ~ gre + rank,
+                  family = binomial)
+
+mod5_train <- glm(data = train_data,
+                  formula = admit ~ gre + gpa + rank,
+                  family = binomial)
+```
+
+Predicting the test data to see how they do:
+
+```{r}
+test_preds <- gather_predictions(test_data, mod3_train, mod5_train, type = "response")
+test_preds
+
+test_preds %>%
+  ggplot(aes(x = factor(admit), y = pred, fill = model)) +
+  geom_boxplot() +
+  theme_minimal() +
+  labs(fill = "Model")
+```
+
+Model 3 and model 5 appear to be about equivalent. Both models give admitted students higher predicted probabilities than rejected students, but the groups overlap substantially, so the predictions are only modestly accurate.
+
+```{r}
+model_parameters(mod5)
+```
+
+Model 5 has a low p-value in GPA.
+
+## Conclusions
+
+```{r message=FALSE, warning=FALSE}
+model_parameters(mod5, exponentiate = TRUE)
+```
+
+Admission is significantly associated with school rank and GRE score, and GPA is the difference between mod3 and mod5.
+
+Model 5 is my best model choice because even though model 3 is simpler, model 5 has a better AIC value, a low p value for GPA, so it contributes to predicting admission.
+
+Rank 2 has an odds ratio of 0.5, which means that students from rank 2 schools have half the odds of admission compared to rank 1 students, a large difference.
