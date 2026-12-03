@@ -54,7 +54,7 @@ small get past the nose and throat and settle deep in the lungs. For people with
 **asthma**, that irritation can trigger an attack serious enough to need the emergency
 room.
 
-<!-- TODO: add an inversion photo here, e.g. knitr::include_graphics("images/inversion.jpg") -->
+
 
 Most people in Utah live along the Wasatch Front, and the four counties in this project
 (Weber, Davis, Salt Lake, and Utah) hold the large majority of the state's population.

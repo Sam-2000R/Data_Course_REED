@@ -167,15 +167,15 @@ hr { opacity: .12; margin: 2.5rem 0; }
 
 Anyone who has spent a winter along the Wasatch Front has seen it: a gray layer sitting
 over the valley for days at a time while the mountain tops stay in clear sunshine. This
-is a **temperature inversion**. Cold air settles into the valley floor, warm air sits on
+is a temperature inversion. Cold air settles into the valley floor, warm air sits on
 top like a lid, and pollution from cars, homes, and industry has nowhere to go.
 
 ![The valley from the air. Haze hangs over the far end of the valley. Photo by the author.](images/valley.jpg)
 
-The pollutant of most concern during inversions is **PM2.5**: fine particulate matter
+The pollutant of most concern during inversions is PM2.5: fine particulate matter
 2.5 micrometers or smaller, about 30 times thinner than a human hair. Particles this
 small get past the nose and throat and settle deep in the lungs. For people with
-**asthma**, that irritation can trigger an attack serious enough to need the emergency
+asthma, that irritation can trigger an attack serious enough to need the emergency
 room.
 
 Most people in Utah live along the Wasatch Front, and the four counties in this project
@@ -188,20 +188,20 @@ lot of people every winter.
 <div class="q">Is higher monthly PM2.5 associated with more asthma emergency room visits along the Wasatch Front?</div>
 </div>
 
-**Hypothesis:** months with higher PM2.5 will have more asthma ER visits, even after
+Hypothesis: months with higher PM2.5 will have more asthma ER visits, even after
 accounting for differences between counties and normal seasonal patterns.
 
 <hr>
 
 # The Data
 
-Two public data sets were combined, covering **2004–2014** for **Weber, Davis, Salt Lake,
-and Utah** counties:
+Two public data sets were combined, covering 2004–2014 for Weber, Davis, Salt Lake,
+and Utah counties:
 
-- **Air quality:** daily PM2.5 readings from EPA monitoring sites
+- Air quality: daily PM2.5 readings from EPA monitoring sites
   ([EPA Outdoor Air Quality Data](https://www.epa.gov/outdoor-air-quality-data/download-daily-data)),
   averaged to one value per county per month.
-- **Asthma ER visits:** monthly counts of emergency department visits with an asthma
+- Asthma ER visits: monthly counts of emergency department visits with an asthma
   diagnosis (ICD-9 code 493) from Utah's public health data system
   ([Utah IBIS](https://ibis.utah.gov/)).
 
@@ -210,7 +210,7 @@ study period ends there.
 
 ## Before cleaning
 
-**EPA air quality.** The EPA files come one per year, with one row per monitor per day
+EPA air quality. The EPA files come one per year, with one row per monitor per day
 for the whole state and 22 columns. Here are a few rows from 2004, showing the columns
 that mattered:
 
@@ -227,11 +227,11 @@ epa_raw %>%
   kable_styling(bootstrap_options = c("hover", "condensed"), full_width = FALSE)
 ```
 
-The 2004 file alone has **`r format(nrow(epa_raw), big.mark = ",")` rows** covering
+The 2004 file alone has `r format(nrow(epa_raw), big.mark = ",")` rows covering
 `r n_distinct(epa_raw$County)` counties. Across all `r length(epa_files)` years there are
-**`r format(n_epa_total, big.mark = ",")` daily readings**.
+`r format(n_epa_total, big.mark = ",")` daily readings.
 
-**Asthma ER visits.** The IBIS data came as four separate files, one per county, with
+Asthma ER visits. The IBIS data came as four separate files, one per county, with
 monthly visit counts. For example, Salt Lake County:
 
 ```{r raw-asthma}
@@ -243,7 +243,7 @@ read_csv(asthma_files[str_detect(asthma_files, "Salt_Lake")], show_col_types = F
   kable_styling(bootstrap_options = c("hover", "condensed"), full_width = FALSE)
 ```
 
-**Cleaning steps:**
+Cleaning steps:
 
 1. Combined the 11 yearly EPA files.
 2. Kept only Weber, Davis, Salt Lake, and Utah counties.
@@ -371,8 +371,8 @@ ggplot(seasonal, aes(x = month, y = value, color = county)) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 
-PM2.5 spikes in **December and January**, the inversion season. Asthma ER visits follow a
-different pattern: they are lowest in **July** and highest in **early fall**, when kids go
+PM2.5 spikes in December and January, the inversion season. Asthma ER visits follow a
+different pattern: they are lowest in July and highest in early fall, when kids go
 back to school and respiratory viruses start circulating. The two cycles don't line up,
 which matters for the analysis below.
 
@@ -551,8 +551,8 @@ ggplotly(p_adj, tooltip = "text") %>%
   config(displayModeBar = FALSE)
 ```
 
-Here every month is compared with the typical value for the **same county and the same
-calendar month**, so a bad January is compared with a normal January. Hover over a dot
+Here every month is compared with the typical value for the same county and the same
+calendar month, so a bad January is compared with a normal January. Hover over a dot
 to see which county and month it is. The line now tilts upward: months with dirtier air
 than usual tend to have more ER visits than usual.
 
@@ -567,8 +567,8 @@ accounting for county and season.
 
 ### 1. Building up
 
-ER visits are **counts** (whole numbers that can't be negative), so I started with
-**Poisson regression**, which is designed for count data. I added one predictor at a time
+ER visits are counts (whole numbers that can't be negative), so I started with
+Poisson regression, which is designed for count data. I added one predictor at a time
 to see what each contributes:
 
 | Model | Predictors | Why |
@@ -593,26 +593,26 @@ compare_performance(m1, m2, m3, m4) %>%
   kable_styling(bootstrap_options = c("hover", "condensed"), full_width = FALSE)
 ```
 
-Adding **county** makes the biggest improvement, followed by **month**. Adding **year**
-doesn't improve the fit (AIC and BIC go up slightly), so **m3** is the best model.
+Adding county makes the biggest improvement, followed by month. Adding year
+doesn't improve the fit (AIC and BIC go up slightly), so m3 is the best model.
 
 ### 2. Checking the fit
 
 Poisson regression assumes the variance of the counts equals their mean. Real count data
-often varies more than that (**overdispersion**), which makes Poisson p-values look more
+often varies more than that (overdispersion), which makes Poisson p-values look more
 significant than they should.
 
 ```{r overdispersion}
 od <- check_overdispersion(m3)
 ```
 
-The dispersion ratio is **`r round(od$dispersion_ratio, 2)`** (1 would mean no
+The dispersion ratio is `r round(od$dispersion_ratio, 2)` (1 would mean no
 overdispersion; p `r ifelse(od$p_value < 0.001, "< 0.001", paste("=", round(od$p_value, 3)))`).
 The visits vary about twice as much as Poisson assumes, so its assumption is broken.
 
 ### 3. Final model
 
-**Negative binomial regression** is a model for count data that adds a parameter for the
+Negative binomial regression is a model for count data that adds a parameter for the
 extra variance. It answers the same question as Poisson but gives honest standard errors
 when the data are overdispersed. I refit m3 as a negative binomial model.
 
@@ -646,13 +646,13 @@ tibble(Term = "PM2.5 (per 10 µg/m³)",
 <div class="stat-card"><div class="stat-number">+`r pct_bad`%</div><div class="stat-label">visits in a bad inversion month (~30 µg/m³) vs. a clean one (~5 µg/m³)</div></div>
 </div>
 
-After accounting for county and month, **each 10 µg/m³ increase in monthly PM2.5 was
-associated with a `r pct`% increase in asthma ER visits** (95% CI: `r pct_lo`% to
+After accounting for county and month, each 10 µg/m³ increase in monthly PM2.5 was
+associated with a `r pct`% increase in asthma ER visits (95% CI: `r pct_lo`% to
 `r pct_hi`%, p `r ifelse(pval < 0.001, "< 0.001", paste("=", round(pval, 3)))`).
 
 For scale: a clean month along the Wasatch Front averages around 5 µg/m³, while a bad
 inversion month can average 30 µg/m³ or more. That difference works out to roughly
-**`r pct_bad`% more** asthma ER visits.
+`r pct_bad`% more asthma ER visits.
 
 The raw correlations missed this because of the seasonal mismatch. PM2.5 peaks in winter
 while asthma visits peak in early fall. Once the model compares each month to the same
@@ -665,16 +665,16 @@ shows up.
 
 <div class="limitations">
 
-- **County-level data.** These are totals for whole counties, so they show a
+- County-level data. These are totals for whole counties, so they show a
   population-level pattern. They can't show that the individual people breathing dirtier
   air were the ones who ended up in the ER.
-- **Few monitors.** Each county's PM2.5 comes from a handful of stations, which can miss
+- Few monitors. Each county's PM2.5 comes from a handful of stations, which can miss
   neighborhood differences.
-- **Monthly averages** smooth over short, intense pollution episodes that may matter most
+- Monthly averages smooth over short, intense pollution episodes that may matter most
   for asthma attacks.
-- **Other winter factors** such as cold air, wood smoke, and illness could vary along
+- Other winter factors such as cold air, wood smoke, and illness could vary along
   with PM2.5 in ways the model doesn't capture.
-- **Older data.** The study ends in 2014; air quality and population have changed since.
+- Older data. The study ends in 2014; air quality and population have changed since.
 
 </div>
 
@@ -686,19 +686,6 @@ Along the Wasatch Front, months with dirtier air were associated with more asthm
 emergency room visits, but this only became clear after accounting for county differences
 and seasonal patterns. A simple scatter plot suggested no relationship at all, which shows
 why the right model matters as much as the data.
-
-<hr>
-
-# New Skills
-
-- **Mapping / GIS:** downloaded county boundaries with `tigris`, handled spatial data
-  with `sf`, built an interactive map with `leaflet`, and animated 132 months of PM2.5
-  with `gganimate`.
-- **Negative binomial regression:** a new model family, used here because the Poisson
-  model's equal-mean-and-variance assumption didn't hold.
-- **Data visualization and web design:** a ridgeline plot with `ggridges`, an interactive
-  scatter plot with `plotly`, a custom `ggplot2` theme, and a custom page theme with
-  `bslib` and CSS.
 
 <hr>
 
