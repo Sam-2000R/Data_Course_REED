@@ -1,0 +1,451 @@
+---
+title: "Dirty Air, Busy ERs"
+subtitle: "PM2.5 and asthma emergency visits along the Wasatch Front, 2004–2014"
+author: "Sam — Utah Valley University"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    code_folding: hide
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center", fig.width = 9, fig.height = 5)
+
+# install.packages(c("tidyverse", "easystats", "kableExtra", "sf", "tigris", "leaflet", "gganimate", "gifski"))
+library(tidyverse)
+library(easystats)
+library(kableExtra)
+library(sf)
+library(tigris)
+library(leaflet)
+library(gganimate)
+library(gifski)
+options(tigris_use_cache = TRUE)
+
+df <- read_csv("./asthma_er_county_clean.csv") %>%
+  mutate(county = factor(county))
+
+sites <- read_csv("./aq_sites.csv") %>%
+  mutate(`Local Site Name` = if_else(str_detect(`Local Site Name`, "UTM"),
+                                     "Unnamed monitor", `Local Site Name`))
+
+# county outlines (downloaded from the US Census Bureau)
+ut_counties <- counties(state = "UT", cb = TRUE, year = 2020) %>%
+  st_transform(4326)
+study_counties <- c("Davis", "Salt Lake", "Utah", "Weber")
+```
+
+<hr>
+
+# Background
+
+Anyone who has spent a winter along the Wasatch Front has seen it: a gray layer sitting
+over the valley for days at a time while the mountain tops stay in clear sunshine. This
+is a **temperature inversion**. Cold air settles into the valley floor, warm air sits on
+top like a lid, and pollution from cars, homes, and industry has nowhere to go.
+
+The pollutant of most concern during inversions is **PM2.5**: fine particulate matter
+2.5 micrometers or smaller, about 30 times thinner than a human hair. Particles this
+small get past the nose and throat and settle deep in the lungs. For people with
+**asthma**, that irritation can trigger an attack serious enough to need the emergency
+room.
+
+<!-- TODO: add an inversion photo here, e.g. knitr::include_graphics("images/inversion.jpg") -->
+
+Most people in Utah live along the Wasatch Front, and the four counties in this project
+(Weber, Davis, Salt Lake, and Utah) hold the large majority of the state's population.
+If dirty-air months send more people to the ER, that is a public-health cost paid by a
+lot of people every winter.
+
+## Question
+
+> **Is higher monthly PM2.5 associated with more asthma emergency room visits along the Wasatch Front?**
+
+**Hypothesis:** months with higher PM2.5 will have more asthma ER visits, even after
+accounting for differences between counties and normal seasonal patterns.
+
+<hr>
+
+# The Data
+
+Two public data sets were combined, covering **2004–2014** for **Weber, Davis, Salt Lake,
+and Utah** counties:
+
+- **Air quality** — daily PM2.5 readings from EPA monitoring sites
+  ([EPA Outdoor Air Quality Data](https://www.epa.gov/outdoor-air-quality-data/download-daily-data)),
+  averaged to one value per county per month.
+- **Asthma ER visits** — monthly counts of emergency department visits with an asthma
+  diagnosis (ICD-9 code 493) from Utah's public health data system
+  ([Utah IBIS](https://ibis.utah.gov/)).
+
+Data after 2014 comes from a different source and requires a separate request, so the
+study period ends there. Cleaning (combining yearly EPA files, averaging daily readings
+to monthly values, and joining the two sources) was done in a separate script.
+
+## Before cleaning
+
+**EPA air quality.** The EPA files come one per year, with one row per monitor per day
+for the whole state and 22 columns. Here are a few rows from 2004, showing the columns
+that mattered:
+
+```{r raw-epa}
+epa_files <- list.files("./data/raw", pattern = "ad_viz_plotval_data", full.names = TRUE)
+epa_raw <- read_csv(epa_files[1], show_col_types = FALSE)   # 2004
+n_epa_total <- sum(map_int(epa_files, ~ nrow(read_csv(.x, show_col_types = FALSE))))
+
+epa_raw %>%
+  select(Date, `Site ID`, `Local Site Name`, County,
+         `Daily Mean PM2.5 Concentration`, Units, `Daily AQI Value`) %>%
+  head(6) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = FALSE)
+```
+
+The 2004 file alone has **`r format(nrow(epa_raw), big.mark = ",")` rows** covering
+`r n_distinct(epa_raw$County)` counties. Across all `r length(epa_files)` years there are
+**`r format(n_epa_total, big.mark = ",")` daily readings**.
+
+**Asthma ER visits.** The IBIS data came as four separate files, one per county, with
+monthly visit counts. For example, Salt Lake County:
+
+```{r raw-asthma}
+asthma_files <- list.files("./data/raw", pattern = "asthma_ed", full.names = TRUE)
+
+read_csv(asthma_files[str_detect(asthma_files, "Salt_Lake")], show_col_types = FALSE) %>%
+  head(6) %>%
+  kable() %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = FALSE)
+```
+
+**Cleaning steps:**
+
+1. Combined the 11 yearly EPA files.
+2. Kept only Weber, Davis, Salt Lake, and Utah counties.
+3. Averaged the daily PM2.5 readings into one value per county per month.
+4. Stacked the four asthma files.
+5. Joined the two sources by county, year, and month.
+
+## After cleaning
+
+The final data set has one row per county per month, **`r nrow(df)` rows** in total:
+
+```{r data-preview}
+df %>%
+  head(6) %>%
+  kable(digits = 1,
+        col.names = c("County", "Month", "Year", "Avg PM2.5 (µg/m³)",
+                      "Days measured", "Asthma ER visits")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+```{r data-summary}
+df %>%
+  group_by(county) %>%
+  summarise(Months = n(),
+            `Mean PM2.5` = mean(avgpm25),
+            `SD PM2.5` = sd(avgpm25),
+            `Max PM2.5` = max(avgpm25),
+            `Mean ER visits` = mean(asthma_ed_visits),
+            `SD ER visits` = sd(asthma_ed_visits)) %>%
+  rename(County = county) %>%
+  kable(digits = 1, caption = "Summary by county, 2004–2014") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+Salt Lake County has far more ER visits than the others, mostly because far more people
+live there. That difference has to be accounted for later.
+
+<hr>
+
+# Where the Air Is Measured
+
+PM2.5 for each county comes from a small number of EPA monitoring stations. Click a
+county or a monitor for details. Gray counties are outside the study area.
+
+```{r leaflet-map, fig.height = 6}
+county_stats <- df %>%
+  group_by(county) %>%
+  summarise(mean_pm = mean(avgpm25),
+            max_pm = max(avgpm25),
+            mean_visits = mean(asthma_ed_visits))
+
+map_data <- ut_counties %>%
+  left_join(county_stats, by = c("NAME" = "county"))
+
+study_map  <- map_data %>% filter(NAME %in% study_counties)
+others_map <- map_data %>% filter(!NAME %in% study_counties)
+
+pal <- colorNumeric("YlOrRd", domain = study_map$mean_pm)
+
+leaflet() %>%
+  addTiles() %>%   # OpenStreetMap tiles, no API key needed
+  addPolygons(data = others_map,
+              fillColor = "grey", fillOpacity = 0.15,
+              color = "grey40", weight = 1,
+              label = ~paste(NAME, "County"),
+              popup = ~paste0("<b>", NAME, " County</b><br>Not in this study")) %>%
+  addPolygons(data = study_map,
+              fillColor = ~pal(mean_pm), fillOpacity = 0.7,
+              color = "white", weight = 2,
+              label = ~paste(NAME, "County"),
+              popup = ~paste0("<b>", NAME, " County</b><br>",
+                              "Avg PM2.5: ", round(mean_pm, 1), " µg/m³<br>",
+                              "Worst month: ", round(max_pm, 1), " µg/m³<br>",
+                              "Avg asthma ER visits/month: ", round(mean_visits))) %>%
+  addCircleMarkers(data = sites,
+                   lng = ~`Site Longitude`, lat = ~`Site Latitude`,
+                   radius = 5, color = "black", fillOpacity = 0.9,
+                   popup = ~paste0("<b>", `Local Site Name`, "</b><br>", County, " County")) %>%
+  addLegend(pal = pal, values = study_map$mean_pm,
+            title = "Avg PM2.5<br>(µg/m³)", position = "bottomright")
+```
+
+Because each county gets only a few monitors, everyone in a county is assigned the same
+PM2.5 value for a given month, even though air quality varies from neighborhood to
+neighborhood.
+
+<hr>
+
+# Exploring the Data
+
+## Seasons
+
+```{r seasonal-plot}
+df %>%
+  group_by(county, month) %>%
+  summarise(`PM2.5 (µg/m³)` = mean(avgpm25),
+            `Asthma ER visits` = mean(asthma_ed_visits),
+            .groups = "drop") %>%
+  pivot_longer(cols = c(`PM2.5 (µg/m³)`, `Asthma ER visits`),
+               names_to = "measure", values_to = "value") %>%
+  ggplot(aes(x = month, y = value, color = county)) +
+  geom_line(linewidth = 1) +
+  geom_point() +
+  facet_wrap(~measure, scales = "free_y") +
+  scale_x_continuous(breaks = 1:12, labels = month.abb) +
+  labs(title = "An average year: PM2.5 and asthma ER visits by month",
+       x = NULL, y = "Monthly average", color = "County") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+PM2.5 spikes in **December and January**, the inversion season. Asthma ER visits follow a
+different pattern: they are lowest in **July** and peak in **September**, when kids go
+back to school and respiratory viruses start circulating. The two cycles don't line up,
+which matters for the analysis below.
+
+### PM2.5 across the Wasatch Front {.tabset}
+
+#### Every month, 2004–2014
+
+```{r anim-map}
+anim_data <- ut_counties %>%
+  filter(NAME %in% study_counties) %>%
+  left_join(df, by = c("NAME" = "county")) %>%
+  arrange(year, month) %>%
+  mutate(frame = paste(month.name[month], year),
+         frame = factor(frame, levels = unique(frame)))   # keeps the frames in date order
+
+anim_map <- ggplot() +
+  geom_sf(data = ut_counties, fill = "grey95", color = "grey80") +
+  geom_sf(data = anim_data, aes(fill = avgpm25), color = "white") +
+  scale_fill_distiller(palette = "YlOrRd", direction = 1,
+                       limits = c(0, 40), oob = scales::squish,   # same color scale in every frame
+                       name = "PM2.5\n(µg/m³)") +
+  coord_sf(xlim = c(-112.6, -110.8), ylim = c(39.3, 41.6)) +
+  labs(title = "Monthly average PM2.5: {current_frame}") +
+  theme_void() +
+  theme(plot.title = element_text(face = "bold")) +
+  transition_manual(frame)
+
+animate(anim_map, nframes = n_distinct(anim_data$frame), fps = 6,
+        width = 650, height = 650, units = "px", res = 100,
+        renderer = gifski_renderer())
+```
+
+Each frame is one month. Watch the counties turn red each winter and fade by spring.
+The worst months stand out against the rest of the year.
+
+#### Average year
+
+```{r seasonal-map, fig.height = 7}
+monthly_map <- ut_counties %>%
+  filter(NAME %in% study_counties) %>%
+  left_join(df %>%
+              group_by(county, month) %>%
+              summarise(pm = mean(avgpm25), .groups = "drop"),
+            by = c("NAME" = "county")) %>%
+  mutate(month = factor(month.abb[month], levels = month.abb))
+
+ggplot() +
+  geom_sf(data = ut_counties, fill = "grey95", color = "grey80") +
+  geom_sf(data = monthly_map, aes(fill = pm), color = "white") +
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, name = "PM2.5\n(µg/m³)") +
+  coord_sf(xlim = c(-112.6, -110.8), ylim = c(39.3, 41.6)) +
+  facet_wrap(~month, ncol = 6) +
+  labs(title = "Average PM2.5 by month along the Wasatch Front, 2004–2014") +
+  theme_void() +
+  theme(strip.text = element_text(face = "bold"))
+```
+
+## PM2.5 vs. ER visits
+
+```{r scatter}
+ggplot(df, aes(x = avgpm25, y = asthma_ed_visits, color = county)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm", formula = y ~ x, color = "black") +
+  facet_wrap(~county, scales = "free_y") +
+  labs(title = "Monthly PM2.5 vs. asthma ER visits",
+       x = "Average PM2.5 (µg/m³)", y = "Asthma ER visits") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+```{r correlation}
+df %>%
+  group_by(county) %>%
+  summarise(r = cor(avgpm25, asthma_ed_visits),
+            p = cor.test(avgpm25, asthma_ed_visits)$p.value) %>%
+  rename(County = county) %>%
+  kable(digits = 3, caption = "Pearson correlation between PM2.5 and ER visits") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+On their own, PM2.5 and ER visits barely move together. The correlations are weak and
+don't even agree on direction across counties. But this simple comparison ignores the
+mismatched seasonal cycles and the population differences between counties. A model can
+account for both.
+
+<hr>
+
+# Modeling
+
+## Building up the model
+
+ER visits are **counts** (whole numbers that can't be negative), so I used **Poisson
+regression**, which is designed for count data. I added one predictor at a time to see
+what each contributes:
+
+| Model | Predictors | Why |
+|---|---|---|
+| m1 | PM2.5 | The simple question |
+| m2 | + county | Counties differ in population |
+| m3 | + month | Seasonal patterns in asthma |
+| m4 | + year | Any long-term trend |
+
+```{r models}
+df_mod <- df %>% mutate(month = factor(month))
+
+m1 <- glm(asthma_ed_visits ~ avgpm25, data = df_mod, family = poisson)
+m2 <- glm(asthma_ed_visits ~ avgpm25 + county, data = df_mod, family = poisson)
+m3 <- glm(asthma_ed_visits ~ avgpm25 + county + month, data = df_mod, family = poisson)
+m4 <- glm(asthma_ed_visits ~ avgpm25 + county + month + year, data = df_mod, family = poisson)
+
+compare_performance(m1, m2, m3, m4) %>%
+  as.data.frame() %>%
+  select(Name, AIC, BIC, RMSE) %>%
+  kable(digits = 1, caption = "Model comparison (lower AIC/BIC/RMSE = better fit)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+Adding **county** makes the biggest improvement, followed by **month**. Adding **year**
+barely changes anything, so there's no strong long-term trend. I kept year in the final
+model as a control.
+
+## Checking the model: overdispersion
+
+Poisson regression assumes the variance of the counts equals their mean. Real count data
+often varies more than that (**overdispersion**), which makes Poisson p-values look more
+significant than they should.
+
+```{r overdispersion}
+od <- check_overdispersion(m4)
+```
+
+The dispersion ratio is **`r round(od$dispersion_ratio, 2)`** (1 would mean no
+overdispersion; p `r ifelse(od$p_value < 0.001, "< 0.001", paste("=", round(od$p_value, 3)))`),
+so the Poisson model's assumption is broken.
+
+## Final model: negative binomial regression
+
+**Negative binomial regression** is a model for count data that adds a parameter for the
+extra variance. It answers the same question as Poisson but gives honest standard errors
+when the data are overdispersed. I refit m4 as a negative binomial model.
+
+```{r final-model}
+final <- MASS::glm.nb(asthma_ed_visits ~ avgpm25 + county + month + year, data = df_mod)
+
+rr    <- exp(coef(final)["avgpm25"] * 10)
+rr_ci <- exp(confint.default(final)["avgpm25", ] * 10)
+pval  <- summary(final)$coefficients["avgpm25", "Pr(>|z|)"]
+
+tibble(Term = "PM2.5 (per 10 µg/m³)",
+       `Rate ratio` = rr,
+       `95% CI` = paste0(round(rr_ci[1], 3), " – ", round(rr_ci[2], 3)),
+       `p-value` = ifelse(pval < 0.001, "< 0.001", as.character(round(pval, 3)))) %>%
+  kable(digits = 3, caption = "Effect of PM2.5 on asthma ER visits (negative binomial model)") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+<hr>
+
+# Results
+
+After accounting for county, month, and year, **each 10 µg/m³ increase in monthly PM2.5
+was associated with a `r round((rr - 1) * 100, 1)`% increase in asthma ER visits**
+(95% CI: `r round((rr_ci[1] - 1) * 100, 1)`% to `r round((rr_ci[2] - 1) * 100, 1)`%).
+
+For scale: a clean month along the Wasatch Front averages around 5 µg/m³, while a bad
+inversion month can average 30 µg/m³ or more. That difference works out to roughly
+**`r round((exp(coef(final)["avgpm25"] * 25) - 1) * 100)`% more** asthma ER visits.
+
+The raw correlations missed this because of the seasonal mismatch. PM2.5 peaks in winter
+while asthma visits peak in early fall. Once the model compares each month to the same
+month in other years (a bad January vs. a clean January), the effect of air pollution
+shows up.
+
+<hr>
+
+# Limitations
+
+- **County-level data.** These are totals for whole counties, so they show a
+  population-level pattern. They can't show that the individual people breathing dirtier
+  air were the ones who ended up in the ER.
+- **Few monitors.** Each county's PM2.5 comes from a handful of stations, which can miss
+  neighborhood differences.
+- **Monthly averages** smooth over short, intense pollution episodes that may matter most
+  for asthma attacks.
+- **Other winter factors** such as cold air, wood smoke, and illness could vary along
+  with PM2.5 in ways the model doesn't capture.
+- **Older data.** The study ends in 2014; air quality and population have changed since.
+
+<hr>
+
+# Conclusion
+
+Along the Wasatch Front, months with dirtier air were associated with more asthma
+emergency room visits, but this only became clear after accounting for county differences
+and seasonal patterns. A simple scatter plot suggested no relationship at all, which shows
+why the right model matters as much as the data.
+
+<hr>
+
+# New Skills
+
+- **Mapping / GIS** — downloaded county boundaries with `tigris`, handled spatial data
+  with `sf`, and built an interactive map with `leaflet` and a set of monthly maps with
+  `geom_sf()`.
+- **Negative binomial regression** — a new model family, used here because the Poisson
+  model's equal-mean-and-variance assumption didn't hold.
+
+<hr>
+
+# Sources
+
+- U.S. EPA, Outdoor Air Quality Data: <https://www.epa.gov/outdoor-air-quality-data/download-daily-data>
+- Utah Department of Health, IBIS-PH, Emergency Department Encounter Data: <https://ibis.utah.gov/>
+- County boundaries: U.S. Census Bureau TIGER/Line files, via the `tigris` R package
